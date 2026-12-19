@@ -1,0 +1,31 @@
+@startuml
+skinparam dpi 130
+skinparam shadowing false
+skinparam nodesep 70
+skinparam ranksep 70
+
+node "Учётная система компании" as SRC
+node "Компьютер пользователя" as PC {
+  artifact "Выгрузка .xlsx / .csv" as FILE
+  component "Браузер" as BR
+}
+node "Сервер (Docker Compose, restart: unless-stopped)" as VM {
+  node "контейнер nginx" {
+    component "Nginx\nTLS, reverse proxy,\nстатика Web UI" as NG
+  }
+  node "контейнер app" {
+    component "FastAPI / Uvicorn\nAPI, импорт, KPI, отчёты" as APP
+  }
+  node "контейнер db" {
+    database "PostgreSQL 16" as PG
+  }
+  folder "том pg_data" as VP
+}
+
+SRC ..> FILE : выгрузка вручную
+FILE --> BR : выбор файла
+BR --> NG : HTTPS :443
+NG --> APP : HTTP :8000
+APP --> PG : SQL, TCP :5432
+PG --> VP : данные БД
+@enduml

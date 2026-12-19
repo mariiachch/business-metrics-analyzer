@@ -1,0 +1,22 @@
+@startuml
+!include <C4/C4_Context>
+skinparam dpi 130
+AddRelTag("manual", $lineStyle=DottedLine(), $legendText="ручное действие")
+
+Person(director, "Коммерческий директор")
+Person(head, "Руководитель отдела")
+Person(manager, "Менеджер по продажам")
+Person(analyst, "Аналитик")
+Person(admin, "Администратор")
+
+System(bma, "Business Metrics Analyzer", "Загрузка выгрузок продаж, расчёт KPI, отчёты, роли и журнал загрузок")
+System_Ext(source, "Учётная система", "Источник выгрузок. Интеграции с системой нет")
+
+Rel_D(director, bma, "Смотрит сводку KPI")
+Rel_D(head, bma, "Смотрит результаты своего отдела")
+Rel_D(manager, bma, "Загружает файлы, смотрит свои продажи")
+Rel_D(analyst, bma, "Формирует отчёты, сохраняет в Excel")
+Rel_D(admin, bma, "Управляет пользователями, смотрит журнал")
+Rel_L(source, manager, "Выгрузка Excel/CSV, вручную", $tags="manual")
+SHOW_LEGEND($details=None())
+@enduml

@@ -26,6 +26,8 @@ source .venv/bin/activate   # или .venv\Scripts\activate для Windows
 pip install -r requirements.txt
 python main.py
 ```
+## Архитектура
+Описание архитектуры, диаграммы и ADR: [docs/architecture/README.md](docs/architecture/README.md)
 
 ## Автор
 

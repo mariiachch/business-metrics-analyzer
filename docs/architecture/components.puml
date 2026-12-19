@@ -1,0 +1,74 @@
+@startuml
+skinparam dpi 130
+skinparam shadowing false
+skinparam componentStyle uml2
+
+package "Presentation" {
+  [AuthController]
+  [UsersController]
+  [SalesController]
+  [KpiController]
+  [ReportsController]
+}
+
+package "Application" {
+  [AuthService]
+  [UserService]
+  [SalesImportService]
+  [KpiService]
+  [ReportService]
+  interface ISalesImportService
+  interface IKpiService
+  interface IReportService
+}
+
+package "Domain" {
+  [Sale]
+  [Kpi]
+  [User]
+  [KpiStrategy]
+  [Validators]
+  [AccessPolicy]
+  interface ISaleRepository
+  interface IUserRepository
+}
+
+package "Infrastructure" {
+  [SqlSaleRepository]
+  [SqlUserRepository]
+  [UnitOfWork]
+  [JwtProvider]
+  [ExcelReportGenerator]
+}
+
+database "PostgreSQL" as DB
+
+[AuthController] --> [AuthService]
+[UsersController] --> [UserService]
+[SalesController] --> ISalesImportService
+[KpiController] --> IKpiService
+[ReportsController] --> IReportService
+
+ISalesImportService <|.. [SalesImportService]
+IKpiService <|.. [KpiService]
+IReportService <|.. [ReportService]
+
+[AuthService] --> [JwtProvider]
+[AuthService] --> IUserRepository
+[UserService] --> IUserRepository
+
+[SalesImportService] --> [UnitOfWork]
+[SalesImportService] --> [Validators]
+
+[KpiService] --> [KpiStrategy]
+[KpiService] --> ISaleRepository
+
+[ReportService] --> IKpiService
+[ReportService] --> [ExcelReportGenerator]
+
+ISaleRepository <|.. [SqlSaleRepository]
+IUserRepository <|.. [SqlUserRepository]
+[UnitOfWork] --> [SqlSaleRepository]
+[SqlSaleRepository] --> DB
+[SqlUserRepository] --> DB
+@enduml

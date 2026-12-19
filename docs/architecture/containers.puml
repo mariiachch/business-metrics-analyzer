@@ -1,0 +1,38 @@
+@startuml
+!include <C4/C4_Container>
+skinparam dpi 130
+skinparam nodesep 60
+skinparam ranksep 70
+AddRelTag("manual", $lineStyle=DottedLine(), $legendText="ручное действие")
+
+System_Ext(source, "Учётная система", "Источник выгрузок")
+Person(manager, "Менеджер по продажам")
+Person(others, "Директор, руководитель отдела, аналитик, администратор")
+
+System_Boundary(bma, "Business Metrics Analyzer") {
+  Container(web, "Web UI", "HTML/JS, статика отдаётся Nginx", "Интерфейс пользователя")
+  Container_Boundary(app, "Приложение FastAPI (один процесс; сервисы внутри него являются модулями)") {
+    Container(api, "REST API", "Python, FastAPI", "Приём запросов, проверка токена")
+    Container(auth, "Сервис аутентификации", "Python, JWT", "Вход, пользователи, роли")
+    Container(importer, "Сервис импорта", "Python, pandas", "Проверка структуры и загрузка файла")
+    Container(reports, "Сервис отчётов", "Python, openpyxl", "Отчёты и экспорт в Excel")
+    Container(kpi, "Сервис KPI", "Python", "Расчёт метрик с учётом прав")
+  }
+  ContainerDb(db, "База данных", "PostgreSQL 16", "Продажи, пользователи, отделы, журнал загрузок")
+}
+
+Rel_R(source, manager, "Выгрузка Excel/CSV, вручную", $tags="manual")
+Rel_D(manager, web, "Загружает файл, смотрит продажи", "HTTPS")
+Rel_D(others, web, "Работают с системой", "HTTPS")
+Rel_D(web, api, "Запросы и файлы", "REST/JSON, multipart")
+Rel(api, auth, "Вход, проверка токена", "вызов")
+Rel(api, importer, "Передаёт загруженный файл", "вызов")
+Rel(api, kpi, "Запрашивает KPI", "вызов")
+Rel(api, reports, "Заказывает отчёт", "вызов")
+Rel(api, db, "Читает журнал загрузок", "SQL")
+Rel(reports, kpi, "Запрашивает KPI", "вызов")
+Rel(auth, db, "Учётные записи", "SQL")
+Rel(importer, db, "Пишет продажи и журнал", "SQL")
+Rel(kpi, db, "Читает продажи", "SQL")
+SHOW_LEGEND($details=None())
+@enduml
