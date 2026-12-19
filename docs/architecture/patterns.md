@@ -12,18 +12,18 @@
 | Strategy | Формулы выручки, среднего чека, конверсии и рентабельности | Единые формулы у всех (US-02), новый показатель без изменения сервиса | Жёстко заданные формулы |
 | Factory | Отчёт по месяцам и сводка по менеджерам (US-04) | Новый тип отчёта добавляется без изменения ReportService | Цепочка условных операторов |
 | DTO | Передача данных через API | Чёткий контракт, модели ORM не выходят наружу | Прямая отдача ORM-моделей |
-| Adapter | Чтение Excel/CSV (ExcelCsvReader), запись в Excel (ExcelReportGenerator), JWT (JwtProvider) | Изоляция pandas, openpyxl и библиотеки токенов | Прямые вызовы библиотек в сервисах |
+| Adapter | Запись в Excel (ExcelReportGenerator), JWT (JwtProvider) | Изоляция openpyxl и библиотеки токенов; чтение Excel/CSV выполняет сервис импорта средствами pandas | Прямые вызовы библиотек в сервисах |
 
 ## 2. Паттерны по функциональным областям
 
 | Область | Паттерны |
 |---|---|
 | Вход, учётные записи и роли (US-06) | Service Layer (AuthService, UserService), Repository, Adapter (JwtProvider), DTO |
-| Загрузка и проверка выгрузок (US-01) | Service Layer (SalesImportService), Unit of Work, Repository, Adapter (ExcelCsvReader) |
+| Загрузка и проверка выгрузок (US-01) | Service Layer (SalesImportService), Unit of Work, Repository |
 | Расчёт KPI (US-02) | Strategy, Service Layer (KpiService) |
 | Результаты отдела и «Мои продажи» (US-03, US-07) | Service Layer, DTO, AccessPolicy |
 | Отчёты и экспорт в Excel (US-04, US-05) | Factory, Adapter (ExcelReportGenerator), Service Layer |
-| Журнал загрузок (US-08) | Repository, Service Layer (SalesImportService); успех фиксируется вместе с данными, ошибка отдельной транзакцией |
+| Журнал загрузок (US-08) | Repository (журнал входит в UnitOfWork), Service Layer (запись делает SalesImportService); успех фиксируется вместе с данными, ошибка отдельной транзакцией. Чтение журнала – запрос REST API без бизнес-логики |
 
 ## 3. Фрагменты кода
 
@@ -34,6 +34,8 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
+
+from sqlalchemy import func
 
 
 # Domain
@@ -62,6 +64,10 @@ class ISaleRepository(ABC):
     @abstractmethod
     def get_by_period(self, start: date, end: date,
                       manager_ids: list[int] | None = None) -> list[Sale]: ...
+
+    @abstractmethod
+    def get_totals(self, start: date, end: date,
+                   manager_ids: list[int] | None = None) -> dict[str, float]: ...
 
 
 class IUploadLogRepository(ABC):
@@ -103,6 +109,19 @@ class SqlSaleRepository(ISaleRepository):
             query = query.filter(Sale.manager_id.in_(manager_ids))
         return query.all()
 
+    def get_totals(self, start, end, manager_ids=None):
+        query = self.session.query(
+            func.coalesce(func.sum(Sale.revenue), 0),
+            func.coalesce(func.sum(Sale.cost), 0),
+            func.coalesce(func.sum(Sale.orders), 0),
+            func.coalesce(func.sum(Sale.leads), 0),
+        ).filter(Sale.day.between(start, end))
+        if manager_ids is not None:
+            query = query.filter(Sale.manager_id.in_(manager_ids))
+        revenue, cost, orders, leads = query.one()
+        return {"revenue": float(revenue), "cost": float(cost),
+                "orders": float(orders), "leads": float(leads)}
+
 
 class SqlUploadLogRepository(IUploadLogRepository):
     def __init__(self, session):
@@ -133,7 +152,9 @@ class UnitOfWork(IUnitOfWork):
             self.session.close()
 ```
 
-На диаграмме компонентов `UnitOfWork` показан одним блоком, абстрактный `IUnitOfWork` нужен для подмены в тестах. Сервис зависит только от `IUnitOfWork` и интерфейсов репозиториев. Строки продаж и статус «успешно» фиксируются одной транзакцией. Если возникает ошибка, всё откатывается, а статус «ошибка» с причиной записывается отдельной транзакцией (AC-08.2).
+На диаграмме компонентов показан реализующий блок `UnitOfWork` (со связью с `SqlSaleRepository`); репозиторий журнала `SqlUploadLogRepository` входит в него и отдельно не выведен. В коде сервис зависит от абстракции `IUnitOfWork` и интерфейсов репозиториев, а не от реализаций: абстракция нужна для подмены в тестах, на диаграмме эта зависимость показана на реализацию.
+
+Метод `get_totals` считает суммы SQL-запросом в БД, а не в Python: так выполняется требование AD-01 (расчёт за год не дольше 5 секунд). `KpiService` передаёт полученные суммы в `KpiCalculator`. Строки продаж и статус «успешно» фиксируются одной транзакцией. Если возникает ошибка, всё откатывается, а статус «ошибка» с причиной записывается отдельной транзакцией (AC-08.2).
 
 ### 3.2 Strategy для расчёта KPI
 

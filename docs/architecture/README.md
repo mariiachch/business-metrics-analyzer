@@ -36,10 +36,17 @@
 
 | Слой | Компоненты | Ответственность |
 |---|---|---|
-| Presentation | AuthController, UsersController, SalesController, KpiController, ReportsController | HTTP-запросы; все, кроме входа, проверяют JWT через AuthService.verify |
+| Presentation | AuthController, UsersController, SalesController, KpiController, ReportsController | Приём HTTP-запросов. Токен для всех запросов, кроме входа, проверяет REST API через AuthService.verify до вызова контроллера |
 | Application | AuthService, UserService, SalesImportService, KpiService, ReportService | Сценарии US-01…US-08 |
 | Domain | Sale, Kpi, User, KpiStrategy, Validators, AccessPolicy, интерфейсы репозиториев | Бизнес-правила и права доступа по ролям |
 | Infrastructure | SqlSaleRepository, SqlUserRepository, UnitOfWork, JwtProvider, ExcelReportGenerator | Доступ к БД, токены, запись в Excel |
+
+Пояснения к диаграмме компонентов. Чтобы не перегружать схему, на ней упрощено следующее:
+
+- `UnitOfWork` показан одним блоком; репозиторий журнала загрузок (`SqlUploadLogRepository`) входит в него и отдельно не выведен. Запись журнала выполняется в той же транзакции, что и загрузка данных.
+- Связи с `AccessPolicy` не показаны: её вызывают `SalesImportService`, `KpiService` и `UserService` (подробнее в разделе «Права доступа»).
+- Проверка токена (`AuthService.verify`) выполняется на уровне REST API (см. диаграмму контейнеров), поэтому стрелок от контроллеров к `AuthService` для неё нет.
+- Запись журнала загрузок (`UploadRecord`) определена рядом с `Sale` и отдельным блоком не выделена. Отдел хранится в БД и передаётся в сервисы как атрибут пользователя (`department_id`), отдельной сущностью `Department` в доменной модели не является.
 
 ### Интерфейсы сервисов
 
@@ -47,11 +54,13 @@
 |---|---|---|---|
 | AuthService | – | login(username, password) -> TokenDto; verify(token) -> UserDto | вход |
 | UserService | – | create_user(data, actor) -> UserDto; assign_role(user_id, role, department_id, actor) -> None | US-06 |
-| SalesImportService | ISalesImportService | import_file(file, actor) -> ImportResult; validate(records) -> ValidationResult; get_log(actor) -> list[UploadRecordDto] | US-01, US-08 |
+| SalesImportService | ISalesImportService | import_file(file, actor) -> ImportResult; validate(records) -> ValidationResult | US-01 |
 | KpiService | IKpiService | get_dashboard(period, actor) -> DashboardDto; get_managers(period, actor) -> list[ManagerRevenueDto]; get_monthly_revenue(period, actor) -> list[MonthRevenueDto]; get_my_sales(month, actor) -> MySalesDto | US-02, US-03, US-04, US-07 |
 | ReportService | IReportService | build(period, actor) -> ReportDto; export_excel(period, actor) -> bytes | US-04, US-05 |
 
-Для AuthService и UserService отдельные интерфейсы не вводятся: у них один потребитель. Контроллеры вызывают их напрямую.
+Для AuthService и UserService отдельные интерфейсы не вводятся: их вызывает только собственный контроллер (`AuthController`, `UsersController`), а `AuthService.verify` вызывает REST API при приёме запроса. Контроллеры вызывают сервисы напрямую.
+
+Журнал загрузок (US-08) читает REST API прямым запросом к БД: это запрос только на чтение без бизнес-логики (см. диаграмму контейнеров), поэтому в `SalesImportService` метода чтения журнала нет. Доступ к нему только у администратора. Запись в журнал делает `SalesImportService` через `UnitOfWork`.
 
 ### Права доступа
 
@@ -63,15 +72,7 @@
 | Аналитик | отчёт за период и сохранение в Excel (US-04, US-05) |
 | Администратор | пользователи и роли (US-06), журнал загрузок (US-08) |
 
-### Развёртывание
-
-| Узел | Образ / ПО | Назначение |
-|---|---|---|
-| nginx | nginx:alpine | TLS, reverse proxy, статика Web UI |
-| app | образ приложения (Python, FastAPI, Uvicorn) | API, импорт, расчёт KPI, отчёты |
-| db | postgres:16 | Хранение продаж, пользователей, отделов и журнала загрузок |
-
-Права проверяет AccessPolicy на сервере, а не только скрытие кнопок в интерфейсе: её вызывают SalesImportService (загрузка и журнал), KpiService и UserService. Раздел «Пользователи» для менеджера закрыт (AC-06.2), чужие данные менеджеру недоступны (AC-07.2).
+Права проверяет AccessPolicy на сервере, а не только скрытие кнопок в интерфейсе: её вызывают SalesImportService (загрузка), KpiService и UserService, а доступ к журналу загрузок проверяется при его чтении в REST API. Раздел «Пользователи» для менеджера закрыт (AC-06.2), чужие данные менеджеру недоступны (AC-07.2).
 
 ## 6. Используемые паттерны
 
@@ -87,6 +88,9 @@ Python 3.10+, FastAPI, SQLAlchemy, PostgreSQL 16, pandas, openpyxl, Nginx, Docke
 - KPI считаются при каждом запросе без кэша ([ADR-004](adr/ADR-004.md)).
 - Импорт синхронный: пользователь ждёт результат загрузки ([ADR-005](adr/ADR-005.md)).
 - Приложение работает на одном сервере: его отказ останавливает систему.
+- `JwtProvider` и `ExcelReportGenerator` вызываются сервисами напрямую, без интерфейсов: это адаптеры к библиотекам, подменять их в тестах пока не требуется. При необходимости интерфейсы добавляются без изменения сервисов.
+- `SalesImportService` на диаграмме зависит от блока `UnitOfWork`, в коде – от абстракции `IUnitOfWork` ([patterns.md](patterns.md)).
+- Журнал загрузок читается REST API напрямую из БД, минуя сервисы. Это упрощение для запроса без бизнес-логики; если появятся правила (фильтры по ролям, отчёты по журналу), чтение переносится в сервис.
 - Загруженные файлы не хранятся: в системе остаются только данные продаж и запись в журнале.
 
 ### Формат файла и показатели
